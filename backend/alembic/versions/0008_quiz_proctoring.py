@@ -75,27 +75,26 @@ def upgrade() -> None:
             sa.Column("auto_submitted", sa.Boolean, server_default="false", nullable=True),
             sa.Column("submitted_at", sa.DateTime, server_default=sa.func.now()),
         )
-        return  # Jadval yangi yaratildi — ALTER kerak emas
+    else:
+        # ── 2. quiz_submissions bor, lekin proctoring ustunlari yo'q bo'lishi mumkin ─
+        existing_cols = {c["name"] for c in inspector.get_columns("quiz_submissions")}
 
-    # ── 2. quiz_submissions bor, lekin proctoring ustunlari yo'q bo'lishi mumkin ─
-    existing_cols = {c["name"] for c in inspector.get_columns("quiz_submissions")}
-
-    if "violations_count" not in existing_cols:
-        op.add_column(
-            "quiz_submissions",
-            sa.Column("violations_count", sa.Integer(), nullable=True, server_default="0"),
-        )
-    if "violation_log" not in existing_cols:
-        op.add_column(
-            "quiz_submissions",
-            sa.Column("violation_log", postgresql.JSONB(), nullable=True,
-                      server_default=sa.text("'[]'::jsonb")),
-        )
-    if "auto_submitted" not in existing_cols:
-        op.add_column(
-            "quiz_submissions",
-            sa.Column("auto_submitted", sa.Boolean(), nullable=True, server_default="false"),
-        )
+        if "violations_count" not in existing_cols:
+            op.add_column(
+                "quiz_submissions",
+                sa.Column("violations_count", sa.Integer(), nullable=True, server_default="0"),
+            )
+        if "violation_log" not in existing_cols:
+            op.add_column(
+                "quiz_submissions",
+                sa.Column("violation_log", postgresql.JSONB(), nullable=True,
+                          server_default=sa.text("'[]'::jsonb")),
+            )
+        if "auto_submitted" not in existing_cols:
+            op.add_column(
+                "quiz_submissions",
+                sa.Column("auto_submitted", sa.Boolean(), nullable=True, server_default="false"),
+            )
 
 
 def downgrade() -> None:
@@ -108,3 +107,4 @@ def downgrade() -> None:
         for col in ("auto_submitted", "violation_log", "violations_count"):
             if col in cols:
                 op.drop_column("quiz_submissions", col)
+
