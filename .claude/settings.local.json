@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(docker-compose ps *)",
+      "Bash(docker ps *)",
+      "Skill(update-config)",
+      "Skill(update-config:*)",
+      "mcp__postgres__query",
+      "Bash(docker exec *)",
+      "Bash(xargs grep -l \"postgres\")",
+      "Bash(python seed_test_full.py --yes)",
+      "Bash(taskkill //F //PID 17020 //PID 15300)",
+      "Bash(netstat -ano)"
+    ]
+  }
+}

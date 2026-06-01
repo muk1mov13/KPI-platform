@@ -1,0 +1,29 @@
+
+> kpi-platform-frontend@1.0.0 dev
+> vite
+
+
+  [32m[1mVITE[22m v5.4.21[39m  [2mready in [0m[1m1654[22m[2m[0m ms[22m
+
+  [32m➜[39m  [1mLocal[22m:   [36mhttp://localhost:[1m5173[22m/[39m
+  [32m➜[39m  [1mNetwork[22m: [36mhttp://10.20.192.26:[1m5173[22m/[39m
+[2m09:42:00[22m [33m[1m[vite][22m[39m [33mwarning: [33mDuplicate key "border" in object literal[33m
+325|            display: 'flex', alignItems: 'center', gap: 7, padding: '10px 20px', borderRadius: 12, cursor: 'pointer', border: 'none',
+326|            background: activeTab === key ? '#eff6ff' : 'white',
+327|            border: `1.5px solid ${activeTab === key ? '#bfdbfe' : '#e5e7eb'}`,
+   |            ^
+328|            color: activeTab === key ? '#1d4ed8' : '#64748b',
+329|            fontSize: 13, fontWeight: activeTab === key ? 700 : 500,
+[39m
+  Plugin: [35mvite:esbuild[39m
+  File: [36mC:/Users/user/Desktop/magistrtura/project/kpi-platform/frontend/src/pages/teacher/TeacherApps.jsx[39m
+[2m09:42:00[22m [33m[1m[vite][22m[39m [33mwarning: [33mDuplicate key "border" in object literal[33m
+294|            padding: '9px 16px', borderRadius: 10, border: 'none', cursor: 'pointer',
+295|            background: tab === key ? '#f5f3ff' : 'white',
+296|            border: `1.5px solid ${tab === key ? '#ddd6fe' : '#e5e7eb'}`,
+   |            ^
+297|            color: tab === key ? '#5b21b6' : '#64748b',
+298|            fontSize: 13, fontWeight: tab === key ? 700 : 500,
+[39m
+  Plugin: [35mvite:esbuild[39m
+  File: [36mC:/Users/user/Desktop/magistrtura/project/kpi-platform/frontend/src/pages/shared/MessagesPage.jsx[39m
