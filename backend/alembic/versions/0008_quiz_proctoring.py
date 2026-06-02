@@ -6,7 +6,6 @@ Create Date: 2026-06-01
 """
 from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
 
 revision = "0008_quiz_proctoring"
 down_revision = "0007_task_priority_review"
@@ -15,96 +14,77 @@ depends_on = None
 
 
 def upgrade() -> None:
-    bind = op.get_bind()
-    inspector = sa.inspect(bind)
-    existing_tables = inspector.get_table_names()
+    # PostgreSQL native IF NOT EXISTS — sa.inspect() ishlatilmaydi (async kontekstda ishonchsiz)
 
-    # ── 1. Quiz jadvallar mavjud bo'lmasa — hammasini yaratamiz ──────────────
-    if "quizzes" not in existing_tables:
-        op.create_table(
-            "quizzes",
-            sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
-            sa.Column("teacher_id", postgresql.UUID(as_uuid=True),
-                      sa.ForeignKey("teachers.id", ondelete="CASCADE"), nullable=False),
-            sa.Column("subject", sa.String(255), nullable=False),
-            sa.Column("title", sa.String(500), nullable=False),
-            sa.Column("file_path", sa.Text, nullable=True),
-            sa.Column("question_count", sa.Integer, server_default="0"),
-            sa.Column("status", sa.String(20), nullable=False, server_default="pending"),
-            sa.Column("ai_quality", postgresql.JSONB, nullable=True),
-            sa.Column("review_note", sa.Text, nullable=True),
-            sa.Column("reviewed_by", postgresql.UUID(as_uuid=True),
-                      sa.ForeignKey("users.id"), nullable=True),
-            sa.Column("reviewed_at", sa.DateTime, nullable=True),
-            sa.Column("year", sa.SmallInteger, nullable=True),
-            sa.Column("month", sa.SmallInteger, nullable=True),
-            sa.Column("created_at", sa.DateTime, server_default=sa.func.now()),
+    op.execute(sa.text("""
+        CREATE TABLE IF NOT EXISTS quizzes (
+            id          UUID PRIMARY KEY,
+            teacher_id  UUID NOT NULL REFERENCES teachers(id) ON DELETE CASCADE,
+            subject     VARCHAR(255) NOT NULL,
+            title       VARCHAR(500) NOT NULL,
+            file_path   TEXT,
+            question_count INTEGER DEFAULT 0,
+            status      VARCHAR(20) NOT NULL DEFAULT 'pending',
+            ai_quality  JSONB,
+            review_note TEXT,
+            reviewed_by UUID REFERENCES users(id),
+            reviewed_at TIMESTAMP,
+            year        SMALLINT,
+            month       SMALLINT,
+            created_at  TIMESTAMP DEFAULT NOW()
         )
+    """))
 
-    if "quiz_questions" not in existing_tables:
-        op.create_table(
-            "quiz_questions",
-            sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
-            sa.Column("quiz_id", postgresql.UUID(as_uuid=True),
-                      sa.ForeignKey("quizzes.id", ondelete="CASCADE"), nullable=False),
-            sa.Column("order_num", sa.Integer, nullable=False),
-            sa.Column("question", sa.Text, nullable=False),
-            sa.Column("option_a", sa.Text, nullable=False),
-            sa.Column("option_b", sa.Text, nullable=False),
-            sa.Column("option_c", sa.Text, nullable=True),
-            sa.Column("option_d", sa.Text, nullable=True),
-            sa.Column("correct", sa.String(1), nullable=False),
+    op.execute(sa.text("""
+        CREATE TABLE IF NOT EXISTS quiz_questions (
+            id          UUID PRIMARY KEY,
+            quiz_id     UUID NOT NULL REFERENCES quizzes(id) ON DELETE CASCADE,
+            order_num   INTEGER NOT NULL,
+            question    TEXT NOT NULL,
+            option_a    TEXT NOT NULL,
+            option_b    TEXT NOT NULL,
+            option_c    TEXT,
+            option_d    TEXT,
+            correct     VARCHAR(1) NOT NULL
         )
+    """))
 
-    if "quiz_submissions" not in existing_tables:
-        # Jadval yangi — proctoring ustunlarini ham birga yaratamiz
-        op.create_table(
-            "quiz_submissions",
-            sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
-            sa.Column("quiz_id", postgresql.UUID(as_uuid=True),
-                      sa.ForeignKey("quizzes.id", ondelete="CASCADE"), nullable=False),
-            sa.Column("teacher_id", postgresql.UUID(as_uuid=True),
-                      sa.ForeignKey("teachers.id", ondelete="CASCADE"), nullable=False),
-            sa.Column("answers", postgresql.JSONB, nullable=False),
-            sa.Column("score_pct", sa.Numeric(5, 2), nullable=False),
-            sa.Column("passed", sa.Boolean, nullable=False),
-            sa.Column("indicator_applied", sa.Boolean, server_default="false"),
-            sa.Column("violations_count", sa.Integer, server_default="0", nullable=True),
-            sa.Column("violation_log", postgresql.JSONB,
-                      server_default=sa.text("'[]'::jsonb"), nullable=True),
-            sa.Column("auto_submitted", sa.Boolean, server_default="false", nullable=True),
-            sa.Column("submitted_at", sa.DateTime, server_default=sa.func.now()),
+    op.execute(sa.text("""
+        CREATE TABLE IF NOT EXISTS quiz_submissions (
+            id                  UUID PRIMARY KEY,
+            quiz_id             UUID NOT NULL REFERENCES quizzes(id) ON DELETE CASCADE,
+            teacher_id          UUID NOT NULL REFERENCES teachers(id) ON DELETE CASCADE,
+            answers             JSONB NOT NULL,
+            score_pct           NUMERIC(5,2) NOT NULL,
+            passed              BOOLEAN NOT NULL,
+            indicator_applied   BOOLEAN DEFAULT false,
+            violations_count    INTEGER DEFAULT 0,
+            violation_log       JSONB DEFAULT '[]'::jsonb,
+            auto_submitted      BOOLEAN DEFAULT false,
+            submitted_at        TIMESTAMP DEFAULT NOW()
         )
-        return  # Jadval yangi yaratildi — ALTER kerak emas
+    """))
 
-    # ── 2. quiz_submissions bor, lekin proctoring ustunlari yo'q bo'lishi mumkin ─
-    existing_cols = {c["name"] for c in inspector.get_columns("quiz_submissions")}
-
-    if "violations_count" not in existing_cols:
-        op.add_column(
-            "quiz_submissions",
-            sa.Column("violations_count", sa.Integer(), nullable=True, server_default="0"),
-        )
-    if "violation_log" not in existing_cols:
-        op.add_column(
-            "quiz_submissions",
-            sa.Column("violation_log", postgresql.JSONB(), nullable=True,
-                      server_default=sa.text("'[]'::jsonb")),
-        )
-    if "auto_submitted" not in existing_cols:
-        op.add_column(
-            "quiz_submissions",
-            sa.Column("auto_submitted", sa.Boolean(), nullable=True, server_default="false"),
-        )
+    # Eski quiz_submissions mavjud bo'lsa lekin proctoring ustunlari yo'q bo'lsa — qo'shish
+    # ADD COLUMN IF NOT EXISTS — ustun allaqachon bo'lsa xato bermaydi
+    op.execute(sa.text(
+        "ALTER TABLE quiz_submissions ADD COLUMN IF NOT EXISTS "
+        "violations_count INTEGER DEFAULT 0"
+    ))
+    op.execute(sa.text(
+        "ALTER TABLE quiz_submissions ADD COLUMN IF NOT EXISTS "
+        "violation_log JSONB DEFAULT '[]'::jsonb"
+    ))
+    op.execute(sa.text(
+        "ALTER TABLE quiz_submissions ADD COLUMN IF NOT EXISTS "
+        "auto_submitted BOOLEAN DEFAULT false"
+    ))
 
 
 def downgrade() -> None:
-    bind = op.get_bind()
-    inspector = sa.inspect(bind)
-    existing_tables = inspector.get_table_names()
-
-    if "quiz_submissions" in existing_tables:
-        cols = {c["name"] for c in inspector.get_columns("quiz_submissions")}
-        for col in ("auto_submitted", "violation_log", "violations_count"):
-            if col in cols:
-                op.drop_column("quiz_submissions", col)
+    op.execute(sa.text("ALTER TABLE quiz_submissions DROP COLUMN IF EXISTS auto_submitted"))
+    op.execute(sa.text("ALTER TABLE quiz_submissions DROP COLUMN IF EXISTS violation_log"))
+    op.execute(sa.text("ALTER TABLE quiz_submissions DROP COLUMN IF EXISTS violations_count"))
+    op.execute(sa.text("DROP TABLE IF EXISTS quiz_submissions"))
+    op.execute(sa.text("DROP TABLE IF EXISTS quiz_questions"))
+    op.execute(sa.text("DROP TABLE IF EXISTS quizzes"))
