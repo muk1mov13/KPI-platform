@@ -10,7 +10,9 @@
       "Bash(xargs grep -l \"postgres\")",
       "Bash(python seed_test_full.py --yes)",
       "Bash(taskkill //F //PID 17020 //PID 15300)",
-      "Bash(netstat -ano)"
+      "Bash(netstat -ano)",
+      "mcp__filesystem__list_directory",
+      "mcp__filesystem__read_text_file"
     ]
   }
 }

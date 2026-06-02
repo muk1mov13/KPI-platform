@@ -1,5 +1,6 @@
 """Monitoring API — Grafik ma'lumotlar (line chart)"""
-from typing import Optional, List
+import asyncio
+from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
@@ -10,6 +11,11 @@ from app.models.models import (
     IndicatorRecord, KpiResult, User
 )
 from app.core.dependencies import get_current_active_user, require_rahbar
+from app.services.ai_service import (
+    generate_dept_indicator_advice,
+    generate_teacher_monitoring_advice,
+    generate_monitoring_insight,
+)
 
 router = APIRouter(tags=["Monitoring"])
 
@@ -65,14 +71,37 @@ async def monitoring_by_dept(
 
         series.append({"name": dept.name, "dept_id": dept.id, "data": data})
 
-    # AI tavsiya
-    ai_advice = _gen_dept_advice(series, ind.name)
+    # ── AI tavsiya: Gemini (parallel) ─────────────────────────────────────────
+    # Har bir kafedra uchun so'nggi mavjud qiymatni yig'amiz
+    dept_last_vals = []
+    for s in series:
+        vals = [d["value"] for d in s["data"] if d["value"] is not None]
+        if vals:
+            dept_last_vals.append({"name": s["name"], "last_value": vals[-1]})
+
+    # Barcha kafedralar o'rtachasi (oylik) — indicator trend uchun
+    monthly_avg: list[float] = []
+    for m_idx in range(12):
+        all_vals = [
+            s["data"][m_idx]["value"]
+            for s in series
+            if s["data"][m_idx]["value"] is not None
+        ]
+        if all_vals:
+            monthly_avg.append(round(sum(all_vals) / len(all_vals), 1))
+
+    # B: ikkala AI chaqiruvini parallel ishlatish (latency pasayadi)
+    ai_advice, indicator_insight = await asyncio.gather(
+        generate_dept_indicator_advice(ind.name, dept_last_vals),
+        generate_monitoring_insight(ind.name, monthly_avg, "%"),
+    )
 
     return {"success": True, "data": {
         "indicator": {"id": ind.id, "name": ind.name, "sign": ind.sign},
         "year": year,
         "series": series,
         "ai_advice": ai_advice,
+        "indicator_insight": indicator_insight,   # ← yangi: oylik umumiy trend
     }}
 
 
@@ -107,17 +136,18 @@ async def monitoring_all_indicators(
             )
         )).scalars().all() if t_ids else []
 
-        done = sum(1 for r in recs if r.is_done)
+        done  = sum(1 for r in recs if r.is_done)
         total = len(recs)
-        pct = round(done / total * 100, 1) if total else 0
+        pct   = round(done / total * 100, 1) if total else 0
 
         result.append({
             "indicator_id": ind.id,
-            "name": ind.name,
-            "sign": ind.sign,
-            "done_count": done,
-            "total_count": total,
-            "percent": pct,
+            "name":         ind.name,
+            "sign":         ind.sign,
+            "base_score":   ind.base_score,
+            "done_count":   done,
+            "total_count":  total,
+            "percent":      pct,
         })
 
     return {"success": True, "data": result}
@@ -157,15 +187,19 @@ async def monitoring_by_teacher(
                 "w3": float(r.w3_score), "w4": float(r.w4_score)}
                for r in results]
 
-    scores = [r.total_score for r in results]
-    ai_advice = _gen_teacher_advice(scores, user.full_name if user else "")
+    scores = [float(r.total_score) for r in results]
+    # A: Gemini AI tavsiya
+    ai_advice = await generate_teacher_monitoring_advice(
+        name=user.full_name if user else "Noma'lum",
+        scores=scores,
+    )
 
     return {"success": True, "data": {
         "teacher_id": teacher_id,
-        "full_name": user.full_name if user else None,
-        "year": year,
-        "monthly": monthly,
-        "ai_advice": ai_advice,
+        "full_name":  user.full_name if user else None,
+        "year":       year,
+        "monthly":    monthly,
+        "ai_advice":  ai_advice,
     }}
 
 
@@ -188,7 +222,7 @@ async def monitoring_my(
         ).order_by(KpiResult.month)
     )).scalars().all()
 
-    # Indikator kesimda ham qaytarish
+    # Indikator kesimida ham qaytarish
     inds = (await db.execute(
         select(Indicator).where(Indicator.is_active == True)
     )).scalars().all()
@@ -208,74 +242,23 @@ async def monitoring_my(
         if recs:
             ind_trends.append({
                 "indicator_id": ind.id,
-                "name": ind.name,
-                "sign": ind.sign,
-                "monthly": [{"month": r.month, "score": r.score, "is_done": r.is_done} for r in recs]
+                "name":         ind.name,
+                "sign":         ind.sign,
+                "monthly": [{"month": r.month, "score": r.score, "is_done": r.is_done}
+                            for r in recs],
             })
 
     scores = [float(r.total_score) for r in results]
-    ai_advice = _gen_teacher_advice(scores, current_user.full_name)
+    # A: Gemini AI tavsiya
+    ai_advice = await generate_teacher_monitoring_advice(
+        name=current_user.full_name,
+        scores=scores,
+    )
 
     return {"success": True, "data": {
         "monthly": [{"month": r.month, "label": MONTH_NAMES[r.month],
-                     "total": float(r.total_score), "grade": r.grade} for r in results],
+                     "total": float(r.total_score), "grade": r.grade}
+                    for r in results],
         "indicator_trends": ind_trends,
-        "ai_advice": ai_advice,
+        "ai_advice":        ai_advice,
     }}
-
-
-# ─── AI Tavsiyalar ────────────────────────────────────────────────────────────
-
-def _gen_dept_advice(series: list, ind_name: str) -> str:
-    if not series:
-        return "Ma'lumot yo'q."
-    # Eng past kafedra
-    last_vals = []
-    for s in series:
-        vals = [d["value"] for d in s["data"] if d["value"] is not None]
-        if vals:
-            last_vals.append((s["name"], vals[-1]))
-    if not last_vals:
-        return "Hali ma'lumotlar to'ldirilmagan."
-    last_vals.sort(key=lambda x: x[1])
-    worst = last_vals[0]
-    best  = last_vals[-1]
-    return (
-        f"📊 '{ind_name}' bo'yicha tahlil:\n"
-        f"• Eng yuqori natija: {best[0]} ({best[1]:.0f}%)\n"
-        f"• Eng past natija: {worst[0]} ({worst[1]:.0f}%) — bu kafedra e'tiborni talab qiladi.\n"
-        f"• Tavsiya: {worst[0]} kafedrasi o'qituvchilariga qo'shimcha treninglar va nazorat zarur."
-    )
-
-
-def _gen_teacher_advice(scores: list, name: str) -> str:
-    if not scores:
-        return "Hali natijalar mavjud emas."
-    avg = sum(scores) / len(scores)
-    trend = ""
-    if len(scores) >= 2:
-        diff = float(scores[-1]) - float(scores[-2])
-        trend = (f"📈 So'nggi oyda foiz {'+' if diff > 0 else ''}{diff:.1f}% ga o'zgardi. "
-                 f"{'Ijobiy dinamika!' if diff > 0 else 'E\'tibor talab qiladi.'}")
-
-    # Bashorat (linear) — unbounded, 0-100 chegarasi yo'q
-    forecast = ""
-    if len(scores) >= 3:
-        try:
-            import numpy as np
-            x = np.arange(len(scores))
-            y = np.array([float(s) for s in scores])
-            coeffs = np.polyfit(x, y, 1)
-            next_val = round(float(np.polyval(coeffs, len(scores))), 1)
-            forecast = f"🔮 Keyingi oy bashorati: taxminan {next_val:+.1f}%."
-        except ImportError:
-            n = len(scores)
-            slope = (float(scores[-1]) - float(scores[0])) / max(n - 1, 1)
-            next_val = round(float(scores[-1]) + slope, 1)
-            forecast = f"🔮 Keyingi oy bashorati: taxminan {next_val:+.1f}%."
-
-    advice = "✅ Ustama natija! Davom eting." if avg > 20 else \
-             "⚠️ Musbat natija. Zaif indikatorlarga e'tibor bering." if avg > 0 else \
-             "❗ Jarima zonasi. Darhol chora ko'rish zarur."
-
-    return f"{trend}\n{forecast}\n{advice}".strip()

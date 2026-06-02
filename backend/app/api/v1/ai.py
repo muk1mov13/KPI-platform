@@ -17,21 +17,21 @@ MONTH_NAMES = ["", "Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun",
                "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"]
 
 
-def _linear_forecast(scores: list, months_ahead: int = 1) -> float:
-    """Chiziqli regressiya bilan bashorat"""
+def _linear_forecast(scores: list, months_ahead: int = 1) -> int:
+    """Chiziqli regressiya bilan bashorat — butun son qaytaradi (KPI har doim butun son)"""
     if len(scores) < 2:
-        return float(scores[-1]) if scores else 0.0
+        return int(round(float(scores[-1]))) if scores else 0
     try:
         import numpy as np
         x = np.arange(len(scores))
         y = np.array([float(s) for s in scores])
         coeffs = np.polyfit(x, y, 1)
         pred = float(np.polyval(coeffs, len(scores) + months_ahead - 1))
-        return round(pred, 2)
+        return int(round(pred))
     except ImportError:
         n = len(scores)
         slope = (float(scores[-1]) - float(scores[0])) / max(n - 1, 1)
-        return round(float(scores[-1]) + slope * months_ahead, 2)
+        return int(round(float(scores[-1]) + slope * months_ahead))
 
 
 def _grade(score: float) -> str:
@@ -67,7 +67,8 @@ async def teacher_analysis(
         .order_by(KpiResult.year, KpiResult.month)
     )).scalars().all()
 
-    scores = [float(r.total_score) for r in results if r.total_score is not None]
+    # KPI foizlari har doim butun son — int ga o'tkazamiz
+    scores = [int(round(float(r.total_score))) for r in results if r.total_score is not None]
     if not scores:
         return {"success": True, "data": {
             "teacher_name": user.full_name if user else None,
@@ -89,22 +90,22 @@ async def teacher_analysis(
     strengths, weaknesses = [], []
     if latest:
         cat_data = {
-            "O'quv-uslubiy (W1)":  float(latest.w1_score or 0),
-            "Ilmiy-tadqiqot (W2)": float(latest.w2_score or 0),
-            "Ustoz-shogird (W3)":  float(latest.w3_score or 0),
+            "O'quv-uslubiy (W1)":  int(round(float(latest.w1_score or 0))),
+            "Ilmiy-tadqiqot (W2)": int(round(float(latest.w2_score or 0))),
+            "Ustoz-shogird (W3)":  int(round(float(latest.w3_score or 0))),
         }
         for name, val in cat_data.items():
-            (strengths if val > 0 else weaknesses).append(f"{name}: {val:+.1f}%")
+            (strengths if val > 0 else weaknesses).append(f"{name}: {val:+d}%")
 
     # Gemini AI tahlil
     history = [{"year": r.year, "month": r.month,
-                 "score": float(r.total_score), "grade": r.grade}
+                 "score": int(round(float(r.total_score))), "grade": r.grade}
                 for r in results]
     ai_analysis = await analyze_teacher_ai(
         teacher_name=user.full_name if user else "Noma'lum",
         department=dept.name if dept else None,
         history=history,
-        latest_score=float(scores[-1]),
+        latest_score=scores[-1],
         strengths=strengths,
         weaknesses=weaknesses,
     )
@@ -114,9 +115,9 @@ async def teacher_analysis(
         "teacher_name": user.full_name if user else None,
         "department": dept.name if dept else None,
         "history": history,
-        "latest_score": float(scores[-1]),
-        "latest_grade": _grade(float(scores[-1])),
-        "avg_score": round(sum(scores) / len(scores), 2),
+        "latest_score": scores[-1],
+        "latest_grade": _grade(scores[-1]),
+        "avg_score": int(round(sum(scores) / len(scores))),
         "trend": trend,
         "forecast_next_month": forecast_1m,
         "forecast_next_quarter": forecast_3m,
@@ -218,15 +219,15 @@ async def forecast_all(
             continue
 
         forecast = _linear_forecast(scores, 1)
-        current = float(scores[-1])
-        change = round(forecast - current, 2)
+        current  = int(round(float(scores[-1])))
+        change   = forecast - current
 
         result.append({
             "teacher_id": str(teacher.id),
             "full_name": user.full_name if user else None,
-            "current_score": current,
+            "current_score":  current,
             "forecast_score": forecast,
-            "change": change,
+            "change":         change,
             "change_direction": "up" if change > 1 else "down" if change < -1 else "stable",
             "forecast_grade": _grade(forecast),
         })
